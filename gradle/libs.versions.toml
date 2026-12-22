@@ -2,7 +2,7 @@
 avro = "1.12.1"
 confluent = "7.9.5"
 junit = "5.13.4"
-kafka = "3.9.1"
+kafka = "7.9.5-ccs"
 testcontainers = "1.21.4"
 
 [libraries]

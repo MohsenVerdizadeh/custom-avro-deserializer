@@ -10,6 +10,7 @@ repositories {
     maven("https://packages.confluent.io/maven/") {
         content {
             includeGroupByRegex("io\\.confluent(\\..*)?")
+            includeVersionByRegex("org[.]apache[.]kafka", "kafka-clients", ".+-ccs")
         }
     }
 }
