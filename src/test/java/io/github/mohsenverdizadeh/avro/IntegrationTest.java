@@ -4,9 +4,12 @@ import static org.apache.kafka.clients.producer.ProducerConfig.BOOTSTRAP_SERVERS
 import static org.apache.kafka.clients.producer.ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG;
 import static org.apache.kafka.clients.producer.ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.confluent.kafka.schemaregistry.client.CachedSchemaRegistryClient;
+import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
 import io.confluent.kafka.serializers.KafkaAvroSerializer;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -247,6 +250,24 @@ class IntegrationTest {
     void tearDown() {
         if (inputProducer != null) {
             inputProducer.close();
+        }
+    }
+
+    @Test
+    void testUnknownSchemaIdReportsRegistryFailure() throws Exception {
+        int unknownId = Integer.MAX_VALUE;
+        byte[] frame = AvroFrames.event(unknownId, 1);
+        try (var client = new CachedSchemaRegistryClient(schemaRegistryUrl(), 5)) {
+            var reader = createSelectiveDeserializer(new ConfluentSchemaProvider(client));
+            try {
+                var error = assertThrows(AvroReadException.class, () -> reader.deserialize(frame));
+                assertEquals(AvroReadException.Stage.SCHEMA_LOOKUP, error.stage());
+                assertEquals(unknownId, error.schemaId());
+                var cause = assertInstanceOf(RestClientException.class, error.getCause());
+                assertEquals(40403, cause.getErrorCode());
+            } finally {
+                reader.clearThreadContext();
+            }
         }
     }
 
