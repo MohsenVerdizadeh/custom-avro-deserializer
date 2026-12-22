@@ -28,8 +28,11 @@ class ResultRowTest {
         record.put("data", ByteBuffer.wrap(new byte[]{0, -1, 2}));
         record.put("code", new GenericData.Fixed(schema.getField("code").schema(), new byte[]{7, 8}));
 
-        var reader = new SmartAvroDeserializer<>(id -> schema, ReaderSpec.forSchema(schema).build(), row -> row);
-        var row = reader.deserialize(AvroFrames.encode(9, record));
+        var spec = ReaderSpec.forSchema(schema).build();
+        var reader = new SmartAvroDeserializer<>(schemaId -> schema, spec, row -> row);
+        byte[] frame = AvroFrames.encode(9, record);
+
+        ResultRow row = reader.deserialize(frame);
 
         assertEquals(4, row.size());
         assertEquals("OFF", row.getEnum("state").toString());

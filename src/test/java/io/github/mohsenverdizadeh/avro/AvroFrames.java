@@ -26,13 +26,16 @@ final class AvroFrames {
     }
 
     static byte[] encode(int schemaId, GenericData.Record record) throws IOException {
-        var bytes = new ByteArrayOutputStream();
-        var header = new DataOutputStream(bytes);
-        header.writeByte(0);
-        header.writeInt(schemaId);
-        var encoder = EncoderFactory.get().binaryEncoder(bytes, null);
-        new GenericDatumWriter<GenericData.Record>(record.getSchema()).write(record, encoder);
-        encoder.flush();
-        return bytes.toByteArray();
+        try (var bytes = new ByteArrayOutputStream();
+                var output = new DataOutputStream(bytes)) {
+            // Confluent v0 prefixes the Avro payload with a magic byte and a big-endian schema ID.
+            output.writeByte(0);
+            output.writeInt(schemaId);
+            var encoder = EncoderFactory.get().binaryEncoder(output, null);
+            var writer = new GenericDatumWriter<GenericData.Record>(record.getSchema());
+            writer.write(record, encoder);
+            encoder.flush();
+            return bytes.toByteArray();
+        }
     }
 }

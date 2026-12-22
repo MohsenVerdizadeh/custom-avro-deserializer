@@ -34,10 +34,8 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
@@ -226,8 +224,6 @@ class IntegrationTest {
                     .dependsOn(kafkaContainer)
                     .waitingFor(Wait.forHttp("/subjects"));
 
-    private InputProducer inputProducer;
-
     private static String schemaRegistryUrl() {
         return "http://" + schemaRegistryContainer.getHost()
                 + ":" + schemaRegistryContainer.getMappedPort(8081);
@@ -238,18 +234,6 @@ class IntegrationTest {
         try (Admin admin = Admin.create(Map.of(BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers()))) {
             admin.createTopics(List.of(new NewTopic(SOURCE_TOPIC, 1, (short) 1)))
                     .all().get(30, TimeUnit.SECONDS);
-        }
-    }
-
-    @BeforeEach
-    void setUp() {
-        inputProducer = new InputProducer();
-    }
-
-    @AfterEach
-    void tearDown() {
-        if (inputProducer != null) {
-            inputProducer.close();
         }
     }
 
@@ -275,8 +259,10 @@ class IntegrationTest {
     void testFiltersAndProjectsBothWriterSchemas() throws Exception {
         var originalDataV1 = getTestDataV1();
         var originalDataV2 = getTestDataV2();
-        produceRecords(originalDataV1, WRITER_SCHEMA_V1);
-        produceRecords(originalDataV2, WRITER_SCHEMA_V2);
+        try (var producer = createProducer()) {
+            produceRecords(producer, originalDataV1, WRITER_SCHEMA_V1);
+            produceRecords(producer, originalDataV2, WRITER_SCHEMA_V2);
+        }
 
         Map<String, User> originalData = Stream
                 .concat(originalDataV1.stream(), originalDataV2.stream())
@@ -444,11 +430,23 @@ class IntegrationTest {
         );
     }
 
-    private void produceRecords(List<User> users, Schema writerSchema) throws Exception {
-        var records = users.stream()
-                .map(user -> toGenericRecord(user, writerSchema))
-                .toList();
-        inputProducer.send(records);
+    private static KafkaProducer<String, GenericRecord> createProducer() {
+        var properties = new Properties();
+        properties.put(BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
+        properties.put(KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        properties.put(VALUE_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer.class.getName());
+        properties.put("schema.registry.url", schemaRegistryUrl());
+        properties.put("auto.register.schemas", true);
+        return new KafkaProducer<>(properties);
+    }
+
+    private static void produceRecords(
+            KafkaProducer<String, GenericRecord> producer, List<User> users, Schema writerSchema) throws Exception {
+        for (User user : users) {
+            GenericRecord record = toGenericRecord(user, writerSchema);
+            var message = new ProducerRecord<>(SOURCE_TOPIC, String.valueOf(user.id()), record);
+            producer.send(message).get(10, TimeUnit.SECONDS);
+        }
     }
 
     private static GenericRecord toGenericRecord(User user, Schema writerSchema) {
@@ -557,36 +555,6 @@ class IntegrationTest {
                 address.get("city").toString(),
                 (Integer) address.get("postalCode")
         );
-    }
-
-    static class InputProducer implements AutoCloseable {
-
-        private final KafkaProducer<String, GenericRecord> kafkaProducer;
-
-        InputProducer() {
-            Properties props = new Properties();
-            props.put(BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers());
-            props.put(KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-            props.put(VALUE_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer.class.getName());
-            props.put("schema.registry.url", schemaRegistryUrl());
-            props.put("auto.register.schemas", true);
-            this.kafkaProducer = new KafkaProducer<>(props);
-        }
-
-        @Override
-        public void close() {
-            kafkaProducer.close();
-        }
-
-        void send(List<GenericRecord> avroRecords) throws Exception {
-            for (GenericRecord record : avroRecords) {
-                String key = record.get("id").toString();
-
-                kafkaProducer.send(
-                        new ProducerRecord<>(SOURCE_TOPIC, key, record)
-                ).get(10, TimeUnit.SECONDS);
-            }
-        }
     }
 
     private record User(
